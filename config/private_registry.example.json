@@ -24,6 +24,14 @@
       },
       "na_values": []
     },
+    "baseline": {
+      "layout": "<how source rows and columns become store rows and columns>",
+      "values": "<every scale and unit change, or that none is made>",
+      "missing_values": "<which source codes become null>",
+      "time": "<how source time labels become UTC intervals>",
+      "left_out": "<what the original holds that the baseline does not>",
+      "left_as_delivered": "<what a reader might expect to be cleaned, and is not>"
+    },
     "unresolved_decisions": [
       "replace every placeholder with documented private source metadata"
     ],

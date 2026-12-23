@@ -24,11 +24,21 @@ Put explanatory provenance, QC interpretation, flag meanings and limitations in
 the most specific evidence for the delivered files; do not silently combine
 incompatible claims.
 
+Apply only facts about the source. A choice that belongs to a study, such as a
+limit, a filter or filled gaps, stays out of the store; see
+[Original, baseline and project](architecture.md#original-baseline-and-project).
+Before the first ingest, answer the six questions of the baseline record,
+`DatasetSpec.baseline`, so that a reader can see what was done between the
+original file and the table. If an answer would reveal licensed metadata, write
+the record in the private overlay instead. A dataset cannot be `ready` without
+it.
+
 A documentation-only correction may update `DocumentationSpec` without changing
 `registry_hash`. Any change that can alter parsed values, timestamps, units,
 missingness or analytical meaning must change a transformative registry field
 and, when parser behavior changes, the ingester version. Determine whether old
-fragments require a controlled replacement before publishing new data.
+fragments require a controlled replacement before publishing new data. Until
+they are replaced, the baseline record names the difference as a known error.
 
 ## 2. Preserve source identity
 
@@ -108,6 +118,9 @@ The report must contain these sections:
 - Reproduction commands
 - Follow-up
 
+The metadata crosswalk gives the evidence for what the baseline record states,
+so the two must agree.
+
 Status must distinguish source/accounting completeness from scientific data
 quality. “Complete” means that all intended supplied files and records are
 cataloged or quarantined; it never means that every measurement is valid.
@@ -121,6 +134,11 @@ research-store doctor
 python -m pytest
 git diff --check
 ```
+
+The reviewer also reads the baseline record against the ingester and the
+registry diff: every change the code makes to a value, a time or a row must be
+in it. Tests check only that it names every declared scale and missing-value
+code.
 
 The report may be merged only when its required sections are present, the
 reconciliation closes, metadata tests pass, and raw data remains outside Git.

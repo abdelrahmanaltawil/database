@@ -128,8 +128,10 @@ while resolving:
 - source timezone, interval duration and whether timestamps label starts/ends;
 - quality codes and exact era-aware sentinel rules;
 - coordinate reference system and longitude convention;
-- append versus whole-archive replacement delivery; and
-- the approved grid target registry and sampling decision.
+- append versus whole-archive replacement delivery;
+- the approved grid target registry and sampling decision; and
+- the baseline record, which says what is done between the original file and the
+  table. A dataset cannot be `ready` without it.
 
 Change `readiness` to `ready` only when every placeholder and unresolved item is
 removed. For licensed sources, tests committed to Git must use synthetic names
@@ -512,6 +514,13 @@ units = rain.attrs["units"]
 
 Publication workflows should record `snapshot_id`. Passing it back to `load`
 reproduces the same fragment manifest after later ingestions.
+
+`load` returns the baseline, not the untouched original. To see what was done to
+the data in between, and what was deliberately left as delivered:
+
+```bash
+research-store describe eccc_hly01_observations
+```
 
 ## 10. Use SQL
 

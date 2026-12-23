@@ -15,6 +15,7 @@ from typing import Any
 
 from research_store.foundation.models import (
     AnnotationSpec,
+    BaselineSpec,
     DatasetKind,
     DatasetReadiness,
     DatasetSpec,
@@ -273,6 +274,20 @@ _GEOMET_CLIMATE_HOURLY_COLUMNS: tuple[str, ...] = (
     "FLAG",
 )
 
+# Baseline-record wording for rules that several datasets share, so that a
+# change to the rule is reworded once.
+_STATION_OFFSET_RULE = (
+    "The offset is the station's historical standard offset without daylight "
+    "saving. Its time zone comes from its coordinates in eccc_station_inventory "
+    "or, for a station missing there, from an evidence-backed entry in this "
+    "registry."
+)
+_DERIVED_TIMEZONE_COLUMNS = (
+    "Two columns are added that the original does not have: timezone_name, "
+    "looked up from the station's coordinates, and timezone_source, which names "
+    "the package versions used."
+)
+
 
 BASE_REGISTRY = Registry(
     [
@@ -518,6 +533,53 @@ BASE_REGISTRY = Registry(
                     "year-round weighing-gauge data available since about 2004.",
                 ),
             ),
+            baseline=BaselineSpec(
+                layout=(
+                    "One fixed-width line holds one station, day and element with "
+                    "24 hourly fields. Each field becomes one value with a "
+                    "station, a variable name, a start time and an end time. "
+                    "Elements 262-280 map to seven variables, which load() returns "
+                    "as separate columns. A line that lacks only its last blank "
+                    "flag is completed."
+                ),
+                values=(
+                    "The delivered whole numbers are multiplied by a scale: 0.1 for "
+                    "precipitation (mm), gauge weight (kg/m2) and wind speed "
+                    "(km/h), 0.01 for snow depth (cm) and 1 for wind direction "
+                    "(degrees true). The 0.01 is read from the delivered numbers "
+                    "and contradicts ECCC's public table, which says whole "
+                    "centimetres; the notes give the evidence."
+                ),
+                missing_values=(
+                    "-99999 becomes null, and so does ######, which fills four "
+                    "snow-depth fields of the 2004 file. The row stays, and ECCC's "
+                    "flag is kept beside every value in the variable's _quality "
+                    "column."
+                ),
+                time=(
+                    "Hours 00-23 in the station's local standard time become UTC "
+                    f"start and end times. {_STATION_OFFSET_RULE} Elements that "
+                    "cover part of an hour are placed at their documented minutes. "
+                    "KNOWN ERROR: hour H is stored as [H, H+1), but the evidence "
+                    "says hourly precipitation is the total of the hour ending at "
+                    "H. Its stored times are one hour late, so subtract one hour "
+                    "until this is corrected. The other elements share the slot "
+                    "and still need the same check; see the limitations."
+                ),
+                left_out=(
+                    "Lines of a station with no known time zone, and lines of a day "
+                    "on which the station's standard offset changed. "
+                    "ingestion_rejections lists each one with its line number and "
+                    "reason, and the line stays in the original file. A malformed "
+                    "line stops the ingest."
+                ),
+                left_as_delivered=(
+                    "ECCC did no quality control on this delivery, and neither does "
+                    "the store. Impossible amounts are still there, such as hourly "
+                    "totals above 400 mm, and so are snow depths slightly below "
+                    "zero. Nothing is filtered, filled or averaged."
+                ),
+            ),
             ingest_options={
                 "station_slice": [0, 7],
                 "date_slice": [7, 15],
@@ -745,6 +807,21 @@ BASE_REGISTRY = Registry(
                     "precipitation.",
                     "Tipping-bucket gauges require caution for solid "
                     "precipitation.",
+                    "Twenty stations are stored one hour off in short periods "
+                    "(found 2026-12-23, pending a re-ingest). Ingester versions 7 "
+                    "and 8, which wrote these rows, moved some changes of standard "
+                    "offset away from their date in the IANA time zone data; "
+                    "version 10 does not. Dates are local standard time. One hour "
+                    "early: 1181509, 1182285 and "
+                    "1183FL0 from 1972-07-01 to 1972-08-30; 2300500, 2303401, "
+                    "2402350 and 2402590 from 2000-08-01 to 2000-10-29; 2300500, "
+                    "2303401 and 2400600 from 2001-04-02 to 2001-07-31; 2100184, "
+                    "2100301, 2100518, 2100630, 2100693, 2100697, 2100805, "
+                    "2100881, 2100LRP, 2101102, 2101204 and 2101310 from "
+                    "2020-07-01 to 2020-10-31. One hour late: 2402350 and 2402590 "
+                    "from 1999-08-01 to 1999-10-31. Most of these stations also "
+                    "lack one day that version 10 keeps: 1972-06-30, 1999-07-31, "
+                    "2000-07-31, 2001-07-31 or 2020-06-30.",
                 ),
                 notes=(
                     "Element 123 has 0.1 mm archived resolution; the delivery "
@@ -752,6 +829,46 @@ BASE_REGISTRY = Registry(
                     "Source slots end at hours 01-24 local standard time. The "
                     "store represents the same hourly ending boundaries as "
                     "canonical half-open UTC intervals.",
+                ),
+            ),
+            baseline=BaselineSpec(
+                layout=(
+                    "One fixed-width line holds one station, day and element with "
+                    "24 hourly fields. Each field becomes one value with a "
+                    "station, a start time and an end time. A line that lacks only "
+                    "its last blank flag is completed, and a whole record found "
+                    "inside a damaged line is recovered."
+                ),
+                values=(
+                    "The delivered whole numbers are multiplied by 0.1 to give "
+                    "millimetres."
+                ),
+                missing_values=(
+                    "-99999 becomes null. The row stays, and ECCC's flag is kept "
+                    "beside every value in precipitation_amount_1h_quality."
+                ),
+                time=(
+                    "Hour H, from 01 to 24, ends at H in the station's local "
+                    "standard time, so it is stored as [H-1, H) converted to UTC. "
+                    f"{_STATION_OFFSET_RULE} KNOWN ERROR: 20 stations, 12 of them "
+                    "in Yukon from July to October 2020, are stored one hour off "
+                    "in short periods, because an earlier ingester version wrote "
+                    "them. The limitations list the stations and dates."
+                ),
+                left_out=(
+                    "Lines of a station with no known time zone, lines of a day on "
+                    "which the station's standard offset changed, lines that hold "
+                    "no valid record, and the rest of a damaged line once its "
+                    "record is recovered. ingestion_rejections lists each one with "
+                    "its line number and reason, and the line stays in the "
+                    "original file."
+                ),
+                left_as_delivered=(
+                    "ECCC describes these values as quality controlled, and the "
+                    "store adds no control of its own. Flagged values are kept, "
+                    "and so are winter zeros, which can mean a frozen gauge. A few "
+                    "zeros carry flags that ECCC does not document. Nothing is "
+                    "filtered, filled or averaged."
                 ),
             ),
             ingest_options={
@@ -845,6 +962,41 @@ BASE_REGISTRY = Registry(
                         "ECCC Digital Archive Technical Documentation, section 2.3: "
                         "value fields are initialized to -99999M"
                     ),
+                ),
+            ),
+            baseline=BaselineSpec(
+                layout=(
+                    "One fixed-width line holds one station, month and element with "
+                    "31 daily fields. Each field becomes one value with a station, "
+                    "a variable name, a start time and an end time. Elements 001, "
+                    "002, 003, 010, 011 and 012 map to six variables, which load() "
+                    "returns as separate columns. A line that lacks only its last "
+                    "blank flag is completed."
+                ),
+                values=(
+                    "The delivered whole numbers are multiplied by 0.1 to give "
+                    "degrees Celsius, millimetres, and centimetres of snowfall."
+                ),
+                missing_values=(
+                    "-99999 becomes null. The row stays, and ECCC's flag is kept "
+                    "beside every value in the variable's _quality column."
+                ),
+                time=(
+                    "A day becomes the 24 hours from 06:00 UTC to 06:00 UTC of the "
+                    "next day, the climatological day that ECCC documents from "
+                    "1961-07-01 for stations on a 24 hour basis. An earlier day "
+                    "stops the ingest. The file does not say which stations are on "
+                    "that basis, so the store cannot detect one that is not."
+                ),
+                left_out=(
+                    "Fields for days that do not exist, such as 30 February. A "
+                    "malformed line or an undeclared element stops the ingest. "
+                    "Element 013, snow on the ground, is not declared because ECCC "
+                    "documents no observation time for it."
+                ),
+                left_as_delivered=(
+                    "The store does no quality control, and flagged values are "
+                    "kept. Nothing is filtered, filled or averaged."
                 ),
             ),
             ingest_options={
@@ -1357,6 +1509,45 @@ BASE_REGISTRY = Registry(
                     "Environment and Climate Change Canada'.",
                 ),
             ),
+            baseline=BaselineSpec(
+                layout=(
+                    "One CSV line holds one station and hour, and becomes one row "
+                    "with a column per variable. ECCC's flag is kept beside every "
+                    "numeric value in the variable's _quality column. STN_ID and "
+                    "the record's FLAG are kept as source_station_id and "
+                    "record_flag."
+                ),
+                values=(
+                    "Stored as delivered, except wind direction: ECCC gives tens of "
+                    "degrees, and the store multiplies by 10 to give degrees true."
+                ),
+                missing_values=(
+                    "An empty field becomes null. So does NA in the weather text, "
+                    "and 0 in wind direction, where it means calm. A wind speed of "
+                    "0 stays 0."
+                ),
+                time=(
+                    "LOCAL_DATE is the observation time in the station's local "
+                    "standard time and ends the hour, so hour H is stored as "
+                    f"[H-1h, H) converted to UTC. {_STATION_OFFSET_RULE} The result "
+                    "must equal ECCC's own UTC_DATE. Precipitation is the total of "
+                    "that hour; every other variable is observed at its end."
+                ),
+                left_out=(
+                    "The French weather text, the station's name, province and "
+                    "coordinates, the record ID and the repeated date parts. A row "
+                    "with no known time zone, with a UTC_DATE that disagrees, or in "
+                    "an hour when the standard offset changed is set aside, and "
+                    "ingestion_rejections lists it with its line number and reason. "
+                    "All of this stays in the original responses."
+                ),
+                left_as_delivered=(
+                    "Values are what ECCC served on the day of the request, and "
+                    "ECCC can revise them later. Flagged values are kept, and hours "
+                    "that ECCC does not serve are absent. Nothing is filtered, "
+                    "filled or averaged."
+                ),
+            ),
             ingest_options={
                 "api": {
                     "collection_url": (
@@ -1594,6 +1785,40 @@ BASE_REGISTRY = Registry(
                     "parameter and is not part of this dataset's identity.",
                 ),
             ),
+            baseline=BaselineSpec(
+                layout=(
+                    "One compressed CSV file holds one station. Each line becomes "
+                    "one row with the station, the time, the discharge and ECCC's "
+                    "approval level, grade and qualifiers. ECCC can write several "
+                    "qualifier fields under one heading; they are kept in order as "
+                    "one JSON list."
+                ),
+                values=(
+                    "Stored as delivered, in m3/s. 'Corrected' in the dataset's "
+                    "name means ECCC's own correction; the store corrects nothing."
+                ),
+                missing_values=(
+                    "No missing-value code is declared for this source. An empty "
+                    "value becomes null, and any other text that is not a number "
+                    "stops the ingest."
+                ),
+                time=(
+                    "ECCC's UTC time of each reading is used as it is. A reading is "
+                    "instantaneous, so it has no end time."
+                ),
+                left_out=(
+                    "The repeated local-time column, the comment lines above the "
+                    "table, blank lines, and stations outside a run's selection. A "
+                    "run can select stations by drainage area; the limit is "
+                    "recorded with the run, and the provenance command prints it."
+                ),
+                left_as_delivered=(
+                    "Readings that ECCC grades as unusable (-2), ice (10) or "
+                    "estimated (20) are kept with their grade, and the uneven "
+                    "spacing of readings is kept too. Nothing is filtered, filled "
+                    "or averaged."
+                ),
+            ),
             ingest_options={
                 "manifest_delimiter": "\t",
                 "manifest_columns": [
@@ -1720,6 +1945,30 @@ BASE_REGISTRY = Registry(
                 ),
             ),
             partition_keys=(),
+            baseline=BaselineSpec(
+                layout=(
+                    "One row of the workbook is one station and becomes one row, "
+                    f"with renamed columns. {_DERIVED_TIMEZONE_COLUMNS}"
+                ),
+                values=(
+                    "Numbers are stored as delivered. Station identifiers are "
+                    "stored as text, and spaces around text are removed."
+                ),
+                missing_values="An empty cell becomes null.",
+                time=(
+                    "Nothing. The table has no time axis, and first and last years "
+                    "of record are stored as delivered."
+                ),
+                left_out=(
+                    "The notes above the table's header, and the Latitude and "
+                    "Longitude columns, which repeat the decimal degrees as "
+                    "degrees, minutes and seconds."
+                ),
+                left_as_delivered=(
+                    "Names, coordinates, elevations and years are not corrected or "
+                    "compared with another source."
+                ),
+            ),
             ingest_options={
                 "format": "xlsx",
                 "header_identifier": "Climate ID",
@@ -1830,6 +2079,26 @@ BASE_REGISTRY = Registry(
                 ),
             ),
             partition_keys=(),
+            baseline=BaselineSpec(
+                layout=(
+                    "One row of HYDAT's STATIONS table is one station and becomes "
+                    f"one row, with renamed columns. {_DERIVED_TIMEZONE_COLUMNS}"
+                ),
+                values=(
+                    "Numbers are stored as delivered. Station identifiers and "
+                    "codes are stored as text, and spaces around text are removed."
+                ),
+                missing_values="An empty field becomes null.",
+                time="Nothing. The table has no time axis.",
+                left_out=(
+                    "The other HYDAT tables, such as daily flows and levels. Every "
+                    "column of STATIONS is kept."
+                ),
+                left_as_delivered=(
+                    "Names, coordinates and drainage areas are not corrected, and a "
+                    "drainage area that HYDAT lacks stays null."
+                ),
+            ),
             ingest_options={
                 "table": "STATIONS",
                 "column_map": {
@@ -1913,6 +2182,7 @@ def _overlay_spec(spec: DatasetSpec, payload: dict[str, Any]) -> DatasetSpec:
         "description",
         "source_timezone",
         "timestamp_semantics",
+        "baseline",
         "readiness",
         "snapshot_mode",
         "variables",
@@ -1926,6 +2196,8 @@ def _overlay_spec(spec: DatasetSpec, payload: dict[str, Any]) -> DatasetSpec:
             f"{sorted(unknown)}"
         )
     changes: dict[str, Any] = dict(payload)
+    if "baseline" in changes:
+        changes["baseline"] = BaselineSpec(**changes["baseline"])
     if "readiness" in changes:
         changes["readiness"] = DatasetReadiness(str(changes["readiness"]))
     if "variables" in changes:
