@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 import pytest
 
@@ -79,7 +80,14 @@ def test_every_declared_dataset_describes() -> None:
 def test_describe_and_the_spec_vocabulary_are_public() -> None:
     """A consumer types against the declaration without importing foundation."""
 
-    for name in ("describe", "load", "connect", "DatasetSpec", "VariableSpec"):
+    for name in (
+        "describe",
+        "load",
+        "connect",
+        "BaselineSpec",
+        "DatasetSpec",
+        "VariableSpec",
+    ):
         assert name in research_store.__all__
         assert hasattr(research_store, name)
     assert research_store.describe is describe
@@ -137,6 +145,20 @@ def test_cli_verbose_adds_the_source_documentation(capsys) -> None:
     assert "--verbose to print" in terse
     assert len(verbose) > len(terse)
     assert "Environment and Climate Change Canada" in verbose
+
+
+def test_cli_describe_prints_the_whole_baseline_record(capsys) -> None:
+    """Without --verbose: a reader must not have to ask twice what was done."""
+
+    for spec in DEFAULT_REGISTRY:
+        if spec.baseline is None:
+            continue
+        assert main(["describe", spec.dataset_id]) == 0
+        # Wrapping adds spaces and line breaks, so compare without them.
+        printed = "".join(capsys.readouterr().out.split())
+        for question, answer in asdict(spec.baseline).items():
+            expected = f"{question.replace('_', '')}{''.join(answer.split())}"
+            assert expected in printed, (spec.dataset_id, question)
 
 
 def test_cli_describe_shows_text_variables_annotations_and_index_units(capsys) -> None:

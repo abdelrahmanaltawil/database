@@ -168,7 +168,8 @@ def describe(
     so this is the authoritative answer to what a dataset holds: its variables
     with their quantities, units and dtypes, the quality field bound to each,
     the entity and time fields, the timestamp semantics, the publisher sentinel
-    rules and the source documentation.
+    rules, what was done between the original and the baseline, and the source
+    documentation.
 
     This is pure. It opens no store and touches no filesystem, so a consumer can
     validate its configuration against the declaration before any store exists.

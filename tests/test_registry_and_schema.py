@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import replace
+from pathlib import Path
 
 import pandas as pd
 import pyarrow as pa
 import pytest
 
 from research_store.foundation.models import (
+    DatasetKind,
+    DatasetReadiness,
     DocumentationSpec,
     Registry,
     StorageModel,
@@ -344,6 +349,54 @@ def test_documentation_is_catalogued_but_does_not_change_ingestion_identity(
     assert Registry([documented]).digest == Registry([wide_spec]).digest
 
 
+def test_a_ready_dataset_must_say_what_was_done_to_the_original(wide_spec) -> None:
+    with pytest.raises(ValueError, match="between the original and the baseline"):
+        replace(wide_spec, baseline=None)
+
+
+@pytest.mark.parametrize(
+    "exempt",
+    [{"readiness": DatasetReadiness.PROVISIONAL}, {"kind": DatasetKind.DERIVED}],
+    ids=["not usable yet", "computed above the baseline"],
+)
+def test_only_a_ready_source_needs_a_baseline_record(wide_spec, exempt) -> None:
+    assert replace(wide_spec, baseline=None, **exempt).baseline is None
+
+
+def test_a_baseline_record_cannot_leave_a_question_open(synthetic_baseline) -> None:
+    with pytest.raises(ValueError, match="left_out"):
+        replace(synthetic_baseline, left_out=" ")
+
+
+def test_baseline_records_name_every_scale_and_missing_code() -> None:
+    """The record is prose, so nothing else notices a declaration it forgot."""
+
+    for spec in DEFAULT_REGISTRY:
+        if spec.readiness is not DatasetReadiness.READY:
+            continue
+        options = spec.ingest_options
+        scales = {
+            *(element["scale"] for element in options.get("elements", {}).values()),
+            *options.get("scales", {}).values(),
+        }
+        numbers = set(re.findall(r"\d+(?:\.\d+)?", spec.baseline.values))
+        for scale in scales - {1}:
+            assert f"{scale:g}" in numbers, (spec.dataset_id, scale)
+        for rule in spec.sentinel_rules:
+            named = rule.marker or "empty"
+            assert named in spec.baseline.missing_values, (spec.dataset_id, named)
+
+
+def test_rewording_a_baseline_record_does_not_change_ingestion_identity(
+    wide_spec,
+) -> None:
+    reworded = replace(
+        wide_spec, baseline=replace(wide_spec.baseline, values="Said more clearly.")
+    )
+    assert reworded.serializable()["baseline"]["values"] == "Said more clearly."
+    assert Registry([reworded]).digest == Registry([wide_spec]).digest
+
+
 def test_private_registry_overlay_is_local_and_changes_identity(tmp_path) -> None:
     private = tmp_path / "private.json"
     private.write_text(
@@ -365,6 +418,14 @@ def test_private_registry_overlay_is_local_and_changes_identity(tmp_path) -> Non
                 "wind_speed": "private_wind"
               }
             },
+            "baseline": {
+              "layout": "One row per turbine and time.",
+              "values": "Nothing.",
+              "missing_values": "An empty cell becomes null.",
+              "time": "Each time ends a 10 minute interval in UTC.",
+              "left_out": "Every column that is not mapped.",
+              "left_as_delivered": "Curtailed and flagged values."
+            },
             "unresolved_decisions": [],
             "readiness": "ready"
           }
@@ -375,6 +436,33 @@ def test_private_registry_overlay_is_local_and_changes_identity(tmp_path) -> Non
     resolved.get("wind_scada_10min").require_ready()
     assert BASE_REGISTRY.get("wind_scada_10min").readiness.value == "provisional"
     assert resolved.digest != BASE_REGISTRY.digest
+
+
+def test_a_private_source_cannot_become_ready_without_a_baseline_record(
+    tmp_path,
+) -> None:
+    private = tmp_path / "private.json"
+    private.write_text(
+        json.dumps(
+            {
+                "wind_scada_10min": {
+                    "variables": [
+                        {"name": "power", "quantity": "active power", "unit": "kW"}
+                    ],
+                    "unresolved_decisions": [],
+                    "readiness": "ready",
+                }
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="between the original and the baseline"):
+        load_registry(private)
+
+
+def test_the_example_overlay_asks_every_baseline_question() -> None:
+    example = Path(__file__).parents[1] / "config" / "private_registry.example.json"
+    record = load_registry(example).get("wind_scada_10min").baseline
+    assert record is not None
 
 
 def test_duplicate_dataset_declarations_fail(wide_spec) -> None:

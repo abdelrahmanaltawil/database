@@ -12,6 +12,83 @@ for hourly accumulations and daily statistics, especially across daylight-saving
 time changes. Every time-series dataset therefore declares its temporal kind,
 native frequency, source timezone and timestamp labelling convention.
 
+## Original, baseline and project
+
+Data passes through three states, and each state has one owner.
+
+| State | What it holds | Where it is | Who changes it |
+|---|---|---|---|
+| Original | The publisher's files, byte for byte | `raw/` | Nobody |
+| Baseline | The same records as a table: named variables, declared units, null for missing, UTC times | `warehouse/`, read with `load()` | The store, and only from facts about the source |
+| Project | Whatever a study makes of the baseline | The study's own repository | The study |
+
+What separates the baseline from a project is the difference between a fact and
+a choice.
+
+- **A fact about the source** has one right answer for every project: how the
+  file is laid out, the scale and unit of a number, which codes mean missing,
+  the time zone, and which hour a value covers. The store settles it once and
+  keeps the evidence, so projects do not repeat it and cannot disagree about it.
+- **A choice of a study** can differ from one project to the next: a limit on
+  rainfall, an outlier rule, leaving out flagged readings or some months,
+  filling gaps, averaging, or what counts as an event. It stays in the project,
+  even while two projects make the same choice.
+
+The baseline therefore never corrects, filters, fills or averages a value. An
+impossible or flagged reading is published as the publisher delivered it, with
+its flag. A record that cannot be placed, for example because its station has no
+known time zone, is not guessed. It is set aside in `ingestion_rejections` with
+the reason, and it stays in the original file.
+
+### What was done between the original and the baseline
+
+Every ready dataset says so in its baseline record, `DatasetSpec.baseline`, by
+answering the same six questions:
+
+| Question | What the answer says |
+|---|---|
+| `layout` | How the source's records and columns become rows and columns |
+| `values` | Which scales and unit changes are applied |
+| `missing_values` | What becomes null |
+| `time` | How the source's time labels become UTC times |
+| `left_out` | What the original holds that the baseline does not |
+| `left_as_delivered` | What a reader might expect to be cleaned, and is not |
+
+`research-store describe DATASET` prints the record, and
+`describe("DATASET").baseline` returns it in Python. Neither needs a store.
+
+A source cannot become `ready` without this record, and that includes a source
+made ready by a private overlay. Every new source therefore arrives with it.
+
+The record explains and the declarations decide. Scales, sentinel rules and time
+rules do the work, and the record says in words what they do. Rewording it does
+not re-key finished runs. A commit that changes a rule must change the record
+too. A test checks that the record names every declared scale and missing-value
+code, and review checks the rest.
+
+The record describes what the current code does. Rows written by an older
+ingester can differ from it, and the record then says so as a known error.
+`research-store provenance DATASET --code` names the commit that wrote each run,
+for runs written since commits were recorded.
+
+Above the baseline, the project documents its own steps. It records
+`frame.attrs["snapshot_id"]`, which names the exact baseline it read, and keeps
+every further step in its own code. A `derived` dataset is above the baseline
+too, and records its parent snapshots and its query instead. None is declared
+today, and a result that only one study needs belongs in that study's
+repository.
+
+### Where the rule is not met yet
+
+- `eccc_hly01_observations` stores its hours one hour late, so each project has
+  to subtract an hour. See "Decisions deliberately unresolved".
+- `eccc_hly03_observations` stores 20 stations one hour off in short periods of
+  1972, 1999, 2000, 2001 and 2020, because an earlier ingester version wrote
+  them. The dataset's limitations list the stations and dates.
+- The rule for a station's local standard time is in
+  `foundation/station_time.py`, which is not public. A project that needs local
+  hours or days has to repeat it.
+
 ## Layers and dependency rule
 
 ```mermaid
@@ -271,8 +348,8 @@ Public publisher formats and canonical meanings are declared in
 `foundation/registry.py`. Licensed source column names and other protected
 metadata must not enter Git history. `RESEARCH_STORE_PRIVATE_REGISTRY` may point
 to a JSON overlay outside the repository. An overlay may refine an existing
-dataset's variables, units, source timezone, timestamp semantics and ingestion
-options; it cannot invent a new public dataset identifier.
+dataset's variables, units, source timezone, timestamp semantics, baseline
+record and ingestion options; it cannot invent a new public dataset identifier.
 
 The resolved private values participate in `registry_hash`. Consequently, a
 mapping or unit change creates a different ingestion identity even when the raw
@@ -287,8 +364,10 @@ QC interpretation, source flag meanings and instrument limitations. It is
 serialized into the local catalogue so data users can inspect it with the
 dataset declaration. It is deliberately excluded from `registry_hash`: adding a
 citation or clarifying a publisher's QC statement cannot change parsed rows or
-create a duplicate append identity. Transformative declarations such as scale,
-unit, sentinel, element mapping and timestamp placement remain in the identity.
+create a duplicate append identity. The baseline record is catalogued with the
+declaration and excluded for the same reason. Transformative declarations such
+as scale, unit, sentinel, element mapping and timestamp placement remain in the
+identity.
 
 The [production ingestion protocol](ingestion-protocol.md) requires a dated,
 version-controlled report after each production batch. The report links source

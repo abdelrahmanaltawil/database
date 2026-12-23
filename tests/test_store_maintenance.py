@@ -25,6 +25,7 @@ from research_store.foundation.maintenance import (
     migrate_store,
 )
 from research_store.foundation.models import (
+    BaselineSpec,
     DatasetKind,
     DatasetSpec,
     PlausibleBand,
@@ -154,6 +155,7 @@ def test_declaring_another_dataset_does_not_re_key_finished_runs(
         storage_model=StorageModel.WIDE,
         temporal_kind=TemporalKind.INTERVAL,
         variables=(VariableSpec("value", "a quantity", "m"),),
+        baseline=wide_spec.baseline,
     )
     widened = Registry([long_spec, wide_spec, extra])
     assert widened.digest != registry.digest
@@ -306,7 +308,9 @@ def test_the_lock_is_reentrant_within_one_process(store_paths):
 # ----------------------------------------------------------------------
 
 
-def _banded_spec(minimum: float, maximum: float) -> DatasetSpec:
+def _banded_spec(
+    minimum: float, maximum: float, baseline: BaselineSpec
+) -> DatasetSpec:
     return DatasetSpec(
         dataset_id="banded_dataset",
         description="A dataset that declares what its values can physically be",
@@ -328,11 +332,14 @@ def _banded_spec(minimum: float, maximum: float) -> DatasetSpec:
             ),
         ),
         entity_buckets=4,
+        baseline=baseline,
     )
 
 
-def test_a_hundredfold_scale_error_is_refused_at_publication(tmp_path, store_paths):
-    spec = _banded_spec(0.0, 300.0)
+def test_a_hundredfold_scale_error_is_refused_at_publication(
+    tmp_path, store_paths, synthetic_baseline
+):
+    spec = _banded_spec(0.0, 300.0, synthetic_baseline)
     registry = Registry([spec])
     source = tmp_path / "snow.csv"
     source.write_text("bytes\n")
@@ -346,8 +353,10 @@ def test_a_hundredfold_scale_error_is_refused_at_publication(tmp_path, store_pat
         _ingest(spec, registry, store_paths, source, wrong)
 
 
-def test_a_correctly_scaled_publication_passes_the_band(tmp_path, store_paths):
-    spec = _banded_spec(0.0, 1200.0)
+def test_a_correctly_scaled_publication_passes_the_band(
+    tmp_path, store_paths, synthetic_baseline
+):
+    spec = _banded_spec(0.0, 1200.0, synthetic_baseline)
     registry = Registry([spec])
     source = tmp_path / "snow.csv"
     source.write_text("bytes\n")
@@ -362,8 +371,10 @@ def test_a_correctly_scaled_publication_passes_the_band(tmp_path, store_paths):
     assert frame["snow_depth"].max() == 23.0
 
 
-def test_an_extreme_single_reading_does_not_fail_the_band(tmp_path, store_paths):
-    spec = _banded_spec(0.0, 1200.0)
+def test_an_extreme_single_reading_does_not_fail_the_band(
+    tmp_path, store_paths, synthetic_baseline
+):
+    spec = _banded_spec(0.0, 1200.0, synthetic_baseline)
     registry = Registry([spec])
     source = tmp_path / "snow.csv"
     source.write_text("bytes\n")
@@ -731,7 +742,9 @@ def test_archived_sources_prefers_a_publisher_name_over_a_digest(
     assert rows[0][1] == "observations.csv"
 
 
-def test_a_band_can_ignore_zeros_for_a_zero_inflated_variable(tmp_path, store_paths):
+def test_a_band_can_ignore_zeros_for_a_zero_inflated_variable(
+    tmp_path, store_paths, synthetic_baseline
+):
     """Most precipitation slots record no rain.
 
     A quantile of the whole distribution is then either zero, which cannot
@@ -762,6 +775,7 @@ def test_a_band_can_ignore_zeros_for_a_zero_inflated_variable(tmp_path, store_pa
             ),
         ),
         entity_buckets=4,
+        baseline=synthetic_baseline,
     )
     registry = Registry([spec])
     source = tmp_path / "rain.csv"

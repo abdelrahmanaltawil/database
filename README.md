@@ -16,6 +16,18 @@ rain = load(
 )
 ```
 
+`load()` returns a baseline: the publisher's records as a table, with declared
+units, null for missing values and UTC times. It does not correct, filter, fill
+or average a value, so each project makes those choices in its own code. The
+untouched original stays in `raw/`. To see what was done between the two:
+
+```bash
+research-store describe eccc_hly01_observations
+```
+
+[Original, baseline and project](docs/architecture.md#original-baseline-and-project)
+explains the rule.
+
 Research data defaults to the Git-ignored `ResearchDataStore/` directory in this
 repository, so it remains local and cannot be committed. `RESEARCH_DATA_ROOT`
 can still select another local disk; see [the runbook](docs/runbook.md) for setup

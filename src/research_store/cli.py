@@ -6,6 +6,7 @@ import os
 import sys
 import textwrap
 import time
+from dataclasses import fields
 from datetime import date
 from pathlib import Path
 
@@ -511,6 +512,13 @@ def _format_spec(spec, *, verbose: bool = False) -> str:
             )
             if verbose and rule.evidence:
                 out += _field("", rule.evidence, indent="      ", width=8)
+
+    if spec.baseline is not None:
+        out += ["", "  original to baseline"]
+        for question in fields(spec.baseline):
+            out += _field(
+                question.name.replace("_", " "), getattr(spec.baseline, question.name)
+            )
 
     if spec.documentation is not None:
         doc = spec.documentation

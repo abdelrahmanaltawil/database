@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any
@@ -180,6 +180,38 @@ class DocumentationSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class BaselineSpec:
+    """What the store did to a source between its original file and the baseline.
+
+    One plain answer per question, for a person deciding whether a table can be
+    used as it is. Every question needs an answer, even if it is "Nothing", so
+    a reader never has to guess whether a gap means unchanged or unrecorded.
+    The answers explain the declarations that do the work (scales, sentinel
+    rules, time rules); they do not replace them.
+    """
+
+    layout: str
+    """How the source's records and columns become rows and columns."""
+    values: str
+    """Which scales and unit changes are applied."""
+    missing_values: str
+    """What becomes null."""
+    time: str
+    """How the source's time labels become UTC times."""
+    left_out: str
+    """What the original holds that the baseline does not."""
+    left_as_delivered: str
+    """What a reader might expect to be cleaned, and is not."""
+
+    def __post_init__(self) -> None:
+        unanswered = [
+            item.name for item in fields(self) if not getattr(self, item.name).strip()
+        ]
+        if unanswered:
+            raise ValueError(f"Baseline record leaves questions open: {unanswered}")
+
+
+@dataclass(frozen=True, slots=True)
 class DatasetSpec:
     dataset_id: str
     description: str
@@ -202,6 +234,7 @@ class DatasetSpec:
     sentinel_rules: tuple[SentinelRule, ...] = ()
     annotations: tuple[AnnotationSpec, ...] = ()
     documentation: DocumentationSpec | None = None
+    baseline: BaselineSpec | None = None
     readiness: DatasetReadiness = DatasetReadiness.READY
     ingest_options: Mapping[str, Any] = field(default_factory=dict)
     unresolved_decisions: tuple[str, ...] = ()
@@ -245,6 +278,13 @@ class DatasetSpec:
             if unresolved_units:
                 raise ValueError(
                     f"Ready numeric variables must declare units: {sorted(unresolved_units)}"
+                )
+            # A derived dataset is computed above the baseline; its parent
+            # snapshots and query say what was done.
+            if self.kind is not DatasetKind.DERIVED and self.baseline is None:
+                raise ValueError(
+                    f"Ready dataset {self.dataset_id!r} must record what was done "
+                    "between the original and the baseline"
                 )
         object.__setattr__(
             self, "ingest_options", MappingProxyType(dict(self.ingest_options))
@@ -294,6 +334,7 @@ class DatasetSpec:
             "documentation": (
                 self.documentation.serializable() if self.documentation else None
             ),
+            "baseline": asdict(self.baseline) if self.baseline else None,
             "readiness": self.readiness.value,
             "ingest_options": dict(self.ingest_options),
             "unresolved_decisions": list(self.unresolved_decisions),
@@ -307,6 +348,9 @@ class DatasetSpec:
         # alter parsed values. Updating citations or QC interpretation must not
         # create a second append identity for already ingested raw bytes.
         payload.pop("documentation")
+        # The baseline record describes the declarations below in words; the
+        # declarations themselves stay in the identity.
+        payload.pop("baseline")
         # A plausible band rejects an implausible publication; it never changes
         # a value that passes. Tightening a band must not re-key finished runs.
         for variable in payload["variables"]:

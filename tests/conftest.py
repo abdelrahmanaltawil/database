@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
 from research_store.foundation.code_version import ALLOW_UNCOMMITTED_ENV
 from research_store.foundation.models import (
+    BaselineSpec,
     DatasetKind,
     DatasetSpec,
     Registry,
@@ -27,7 +29,14 @@ def allow_uncommitted_code(monkeypatch) -> None:
 
 
 @pytest.fixture
-def wide_spec() -> DatasetSpec:
+def synthetic_baseline() -> BaselineSpec:
+    """The record a ready dataset must have; its wording is of no interest here."""
+
+    return BaselineSpec(*["Nothing: synthetic data."] * len(fields(BaselineSpec)))
+
+
+@pytest.fixture
+def wide_spec(synthetic_baseline) -> DatasetSpec:
     return DatasetSpec(
         dataset_id="test_sensor",
         description="Synthetic dense sensor fixture",
@@ -43,11 +52,12 @@ def wide_spec() -> DatasetSpec:
             VariableSpec("wind_speed", "wind speed", "m/s"),
         ),
         entity_buckets=8,
+        baseline=synthetic_baseline,
     )
 
 
 @pytest.fixture
-def long_spec() -> DatasetSpec:
+def long_spec(synthetic_baseline) -> DatasetSpec:
     return DatasetSpec(
         dataset_id="test_long",
         description="Synthetic sparse fixture",
@@ -63,6 +73,7 @@ def long_spec() -> DatasetSpec:
             VariableSpec("temperature", "air temperature", "degC"),
         ),
         entity_buckets=8,
+        baseline=synthetic_baseline,
     )
 
 
